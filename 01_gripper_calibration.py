@@ -14,49 +14,50 @@ from psychopy import visual
 from psychopy import monitors
 
 
-current_path = Path.cwd()
-data_path = current_path.joinpath("data")
-
-timestamp = str(datetime.timestamp(datetime.now()))
-
-exp_settings = {
-    "exp_name": "counterfactual_staircase",
-    "subject": "sub-666",
-    "gender (m/f/o)": "o",
-    "age": 0,
-    "monitor": "office",
-    "settings": "main_exp_settings.json",
-    "save": True
-}
-
-prompt = gui.DlgFromDict(
-    dictionary=exp_settings, 
-    title="SUBJECT"
-)
-
+### LABJACK SETUP ###
 d = u3.U3()
 d.configU3()
 d.getCalibrationData()
 d.configIO(FIOAnalog=3)
+### LABJACK SETUP ###
 
-# setting up the monitor
-monitors_ = {
-    "office": [2560, 1440, 59.67, 33.56, 56],
-    "lab": [1920, 1080, 59.67, 33.56, 56],
-    "meg": [1920, 1080, 52.70, 29.64, 56]
+def abort():
+    win.close()
+    core.quit()
+
+current_path = Path.cwd()
+data_path = current_path.joinpath("data")
+timestamp = str(datetime.timestamp(datetime.now()))
+
+subj_settings = {
+    "subject": "sub-666",
+    "exp_name": "counterfactual_staircase",
+    "gender (m/f/o)": "o",
+    "age": 0,
+    "monitor": "office",
+    "settings": "experiment_settings.json",
+    "monitor_settings": "monitor_settings.json"
 }
 
-mon_choice = exp_settings["monitor"]
+prompt = gui.DlgFromDict(
+    dictionary=subj_settings, 
+    title="Dots Training"
+)
 
-mon = monitors.Monitor(mon_choice)
-w_px, h_px, w_cm, h_cm, d_cm = monitors_[mon_choice]
+# monitor setup
+monitor_settings = load_json(subj_settings["monitor_settings"])
+monitor_settings = monitor_settings[subj_settings["monitor"]]
+w_px, h_px, w_cm, h_cm, d_cm = monitor_settings
+mon = monitors.Monitor(subj_settings["monitor"])
 mon.setWidth(w_cm)
 mon.setDistance(d_cm)
 mon.setSizePix((w_px, h_px))
-mon.save()
 
-background_color = "#000000"
+# load exp settings
+exp_settings = load_json(subj_settings["settings"])
+background_color = exp_settings["background_color"]
 
+# window setup
 win = visual.Window(
     [w_px, h_px],
     monitor=mon,
@@ -67,17 +68,18 @@ win = visual.Window(
     winType="pyglet"
 )
 
+win.mouseVisible = False
+
+# framerate
 framerate = win.getActualFrameRate(
     nIdentical=10,
     nMaxFrames=200,
     nWarmUpFrames=10,
     threshold=1
 )
-print("framerate:", framerate)
 
-def abort():
-    win.close()
-    core.quit()
+framerate_int = int(round(framerate))
+print(framerate, framerate_int)
 
 # stimuli
 
@@ -103,7 +105,6 @@ continue_text = "press space to continue"
 wait_text = "wait"
 
 signal_baseline_text = "Baseline readout. Lay grippers flat on the surface."
-hold_baseline_text = "Holding baseline readout. Hold the grippers without squeezing them."
 max_effort_text = "When the cursor overlaps the rectangle\n perform a single grip as hard as you can and release."
 max_3s_effort_text = "When the cursor overlaps the rectangle\nmaintain the maximum consistent effort for 3 seconds."
 
@@ -173,21 +174,17 @@ boxes = stim.make_boxes(
     win, width, positions, "#daa520"
 )
 
-
 # data
 
 calibration = {
     "calib_baseline_data_0_1": [],
     "calib_baseline_data_2_9": [],
-    "calib_hold_data_0_1": [],
-    "calib_hold_data_2_9": [],
     "calib_max_data_0_1": [],
     "calib_max_data_2_9": [],
     "calib_max_data_0_1_bool": [],
     "calib_max_data_2_9_bool": [],
 }
 
-# calibration
 
 text.text = signal_baseline_text
 space_text.text = continue_text
@@ -214,28 +211,6 @@ baseline_1 = np.mean(calibration["calib_baseline_data_2_9"])
 
 wait.complete()
 
-text.text = hold_baseline_text
-space_text.text = continue_text
-stim.draw([text, space_text])
-win.flip()
-
-event.waitKeys(keyList=["space"])
-
-text.text = hold_baseline_text
-space_text.text = "Hold the grippers without squeezing"
-stim.draw([text, space_text])
-win.flip()
-
-wait = core.StaticPeriod()
-wait.start(5)
-
-for i in range(4000):
-    calibration["calib_hold_data_0_1"].append(d.getAIN(0))
-    calibration["calib_hold_data_2_9"].append(d.getAIN(2))
-
-wait.complete()
-
-
 text.text = max_effort_text
 space_text.text = continue_text
 
@@ -252,10 +227,10 @@ while True:
 
     data_in_0 = raw_data_in_0 - baseline_0
 
-    data_0.append(data_in_0 - 4.5)
+    data_0.append(data_in_0 * 10)
     data_0 = data_0[1:]
 
-    circle.pos = [0, data_in_0 - 4.5]
+    circle.pos = [0, (data_in_0 * 10) - 4.5]
 
     overlap = [circle.overlaps(i) for i in boxes]
 
@@ -268,7 +243,7 @@ while True:
 
     calibration["calib_max_data_0_1_bool"].append(which_box)
 
-    trace_0.vertices = np.vstack([data_pos, np.array(data_0)]).transpose()
+    trace_0.vertices = np.vstack([data_pos, np.array(data_0) - 4.5]).transpose()
     stim.move_boxes(boxes, step_frame)
     line.draw()
     stim.draw(boxes)
@@ -292,10 +267,10 @@ while True:
 
     data_in_1 = raw_data_in_1 - baseline_1
 
-    data_1.append(data_in_1 - 4.5)
+    data_1.append(data_in_1 * 7)
     data_1 = data_1[1:]
 
-    circle.pos = [0, data_in_1 - 4.5]
+    circle.pos = [0, (data_in_1 * 7) - 4.5]
 
     overlap = [circle.overlaps(i) for i in boxes]
 
@@ -308,7 +283,7 @@ while True:
     
     calibration["calib_max_data_2_9_bool"].append(which_box)
 
-    trace_1.vertices = np.vstack([data_pos, np.array(data_1)]).transpose()
+    trace_1.vertices = np.vstack([data_pos, np.array(data_1) - 4.5]).transpose()
     stim.move_boxes(boxes, step_frame)
     line.draw()
     stim.draw(boxes)
@@ -326,19 +301,18 @@ space_text.text = continue_text
 stim.draw([text, space_text])
 win.flip()
 
-if exp_settings["save"]:
-    output_dict = {**exp_settings, **calibration}
-    output_dict["framerate"] = float(framerate)
-    exp_name = exp_settings["exp_name"]
-    subject = exp_settings["subject"]
+output_dict = {**subj_settings, **calibration}
+output_dict["framerate"] = float(framerate)
+exp_name = subj_settings["exp_name"]
+subject = subj_settings["subject"]
 
-    output_file = f"{exp_name}-{subject}-calibration-{timestamp}.json"
+output_file = f"{exp_name}-{subject}-calibration-{timestamp}.json"
 
-    output_dir = make_directory(data_path, subject)
+output_dir = make_directory(data_path, subject)
 
-    out = output_dir.joinpath(output_file)
+out = output_dir.joinpath(output_file)
 
-    save_dict_as_json(out, output_dict)
+save_dict_as_json(out, output_dict)
 
 abort()
 

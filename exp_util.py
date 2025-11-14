@@ -12,47 +12,17 @@ class replacement_u3:
             return np.random.random()
 
 
-def check_equal(a):
-    """
-    returns boolean if every element in iterable is equal
-    """
-    try:
-        a = iter(a)
-        first = next(a)
-        return all(first == rest for rest in a)
-    except StopIteration:
-        return True
-
-
-def search_n(a, n):
-    """
-    search for n repeating numbers
-    a = iterable
-    n = number of repeating elements
-    """
-    check = []
-    carrier = a[n-1:]
-    for index, value in enumerate(carrier):
-        check = check_equal(a[index: index+n])
-        if check:
-            break
-    return check
-
-
-def randomisation(c, N=3, n=1):
-    """
-    c - conditions dict
-    n - number of repetitions
-    N - number of consecutive elements
-    """
-    if isinstance(c, dict):
-        c = np.tile(c.keys(), n)
-    elif isinstance(c, np.ndarray):
-        pass
-    np.random.shuffle(c)
-    while search_n(c, N):
-        np.random.shuffle(c)
-    return c
+def generate_random_array(block_length, block_count):
+    for blocks in range(0, block_count):
+        nums = np.arange(block_length)
+        np.random.shuffle(nums)
+        try:
+            if nums[0] == randoms_array[-1]:
+                nums[0], nums[-1] = nums[-1], nums[0]
+        except NameError:
+            randoms_array = []
+        randoms_array.extend(nums)
+    return randoms_array
 
 
 def is_valid(arr, N):
@@ -289,3 +259,12 @@ def get_last_file(subject_path, ext="*.csv", string="block", ret_path=False):
             return last_block
         except:
             return 0
+
+
+def scale_range_func(value, lower_boundary, upper_boundary):
+    scale = (value - lower_boundary) / (upper_boundary - lower_boundary)
+    if scale > 1:
+        scale = 1
+    elif scale < 0:
+        scale = 0
+    return scale

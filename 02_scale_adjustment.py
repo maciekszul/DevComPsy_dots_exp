@@ -5,7 +5,7 @@ import numpy as np
 from copy import copy
 from os import sep
 from pathlib import Path
-from exp_util import load_json, save_dict_as_json, update_json_file, get_last_file, get_max
+from exp_util import load_json, save_dict_as_json, update_json_file, get_last_file, get_max, scale_range_func
 from datetime import datetime
 from itertools import cycle
 from psychopy import gui
@@ -13,6 +13,18 @@ from psychopy import core
 from psychopy import event
 from psychopy import visual
 from psychopy import monitors
+
+
+### LABJACK SETUP ###
+d = u3.U3()
+d.configU3()
+d.getCalibrationData()
+d.configIO(FIOAnalog=3)
+### LABJACK SETUP ###
+
+def abort():
+    win.close()
+    core.quit()
 
 current_path = Path.cwd()
 
@@ -26,6 +38,7 @@ prompt = gui.DlgFromDict(
     title="SUBJECT"
 )
 
+# fetching the calibration
 subject = sub_prompt["subject"]
 
 data_path = current_path.joinpath("data")
@@ -35,29 +48,36 @@ calibration_file = get_last_file(subject_path, ext="*.json", string="calibration
 
 calibration = load_json(calibration_file)
 
-d = u3.U3()
-d.configU3()
-d.getCalibrationData()
-d.configIO(FIOAnalog=3)
-
-# setting up the monitor
-monitors_ = {
-    "office": [2560, 1440, 59.67, 33.56, 56],
-    "lab": [1920, 1080, 59.67, 33.56, 56],
-    "meg": [1920, 1080, 52.70, 29.64, 56]
+# subject settings
+subj_settings = {
+    "subject": subject,
+    "exp_name": "counterfactual_staircase",
+    "gender (m/f/o)": "o",
+    "age": 0,
+    "monitor": calibration["monitor"],
+    "settings": "experiment_settings.json",
+    "monitor_settings": "monitor_settings.json"
 }
 
-mon_choice = calibration["monitor"]
+prompt = gui.DlgFromDict(
+    dictionary=subj_settings, 
+    title="Scale Training"
+)
 
-mon = monitors.Monitor(mon_choice)
-w_px, h_px, w_cm, h_cm, d_cm = monitors_[mon_choice]
+# monitor setup
+monitor_settings = load_json(subj_settings["monitor_settings"])
+monitor_settings = monitor_settings[subj_settings["monitor"]]
+w_px, h_px, w_cm, h_cm, d_cm = monitor_settings
+mon = monitors.Monitor(subj_settings["monitor"])
 mon.setWidth(w_cm)
 mon.setDistance(d_cm)
 mon.setSizePix((w_px, h_px))
-mon.save()
 
-background_color = "#000000"
+# load exp settings
+exp_settings = load_json(subj_settings["settings"])
+background_color = exp_settings["background_color"]
 
+# window setup
 win = visual.Window(
     [w_px, h_px],
     monitor=mon,
@@ -68,27 +88,24 @@ win = visual.Window(
     winType="pyglet"
 )
 
-def abort():
-    win.close()
-    core.quit()
+win.mouseVisible = False
 
+# framerate
 framerate = win.getActualFrameRate(
     nIdentical=10,
     nMaxFrames=200,
     nWarmUpFrames=10,
     threshold=1
 )
-print("framerate:", framerate)
 
-# getting the calibration
+framerate_int = int(round(framerate))
+print(framerate, framerate_int)
+
+# calibration calculation
 
 baseline = {
     0: np.mean(calibration["calib_baseline_data_0_1"]),
     1: np.mean(calibration["calib_baseline_data_2_9"])
-}
-hold = {
-    0: np.mean(calibration["calib_hold_data_0_1"]),
-    1: np.mean(calibration["calib_hold_data_2_9"]),
 }
 
 max_grip_data = {
@@ -99,13 +116,7 @@ max_grip_data = {
 }
 
 max_grip_100 = {
-    0: get_max(max_grip_data[0] - baseline[0], max_grip_data["0_bool"]),
-    1: get_max(max_grip_data[1] - baseline[1], max_grip_data["1_bool"])
-}
-
-hold_threshold = {
-    0: (hold[0] - baseline[0]) / max_grip_100[0],
-    1: (hold[1] - baseline[1]) / max_grip_100[1]
+    i: get_max(max_grip_data[i] - baseline[i], max_grip_data[f"{i}_bool"]) for i in range(2)
 }
 
 # scales positioning
@@ -119,7 +130,7 @@ target_bar = copy(scale[2])
 target_bar.color = "red"
 
 trial_settings = load_json(
-    Path(current_path, "main_exp_settings.json")
+    Path(current_path, "experiment_settings.json")
 )
 
 resp_dur = trial_settings["resp_dur"]
@@ -141,17 +152,25 @@ side.height = 2
 info = stim.text(win, "")
 info.pos = (0, -10)
 
+# labels
+label_colours = ["#800000", "#008000"]
+label_str = ["0%", "100%"]
+label_pos = [(0, -6.5), (0, 6.5)]
+label_stim = stim.labels(
+    win, label_str, label_pos
+)
+[label_stim[i].setColor(c) for i, c in enumerate(label_colours)]
 
-scale_boundaries = { # hold, max
-    0: [1.2, 0.5],  # left
-    1: [1.2, 0.5]   # right
-}
-
-target_positions = [0.10, 0.20, 0.30, 0.40, 0.60, 0.70, 0.80, 0.90]
-
+# target settings
+target_positions = [0.05, 0.10, 0.20, 0.30, 0.70, 0.80, 0.90, 0.95]
 counter = 0
 target_pos = np.random.choice(target_positions)
 target_on = False
+
+
+scale_boundaries = { # expressed in % of max grip
+    i: [0.05, 0.3] for i in range(2)
+}
 
 while True:
     counter += 1
@@ -160,29 +179,28 @@ while True:
         0: d.getAIN(0),
         1: d.getAIN(2)
     }
+
     prc_max = {
-        0: (raw_data[0] - baseline[0]) / max_grip_100[0],
-        1: (raw_data[1] - baseline[1]) / max_grip_100[1]
+        i: (raw_data[i] - baseline[i]) / max_grip_100[i] for i in range(2)
     }
 
-    scale_multiplier = {
-        0: (prc_max[0] - hold_threshold[0] * scale_boundaries[0][0])  / (scale_boundaries[0][1] * max_grip_100[0]),
-        1: (prc_max[1] - hold_threshold[1] * scale_boundaries[1][0])  / (scale_boundaries[1][1] * max_grip_100[1])
+    scale_range = {
+        i: scale_range_func(prc_max[i], scale_boundaries[i][0], scale_boundaries[i][1]) for i in range(2)
     }
+
+
 
     for c in [0,1]: # controller
-        if scale_multiplier[c] >= 1.0:
-            scale_multiplier[c] = 1.0
-        elif scale_multiplier[c] <= 0.0:
-            scale_multiplier[c] = 0.0
+        if scale_boundaries[side_label][c] >= 1.0:
+            scale_boundaries[side_label][c] = 1.0
+        elif scale_boundaries[side_label][c] <= 0.0:
+            scale_boundaries[side_label][c] = 0.0
     
-    thr_bool = [prc_max[c] > hold_threshold[c] * scale_boundaries[c][0] for c in [0, 1]]
+    thr_bool = [prc_max[c] > scale_boundaries[c][0] for c in [0, 1]]
 
     if thr_bool[side_label]:
         sign_ = np.array([-1, 1])[side_label]
-        scale_mpl = scale_multiplier[side_label]
-        
-        bar_height = scale_mpl * height
+        bar_height = scale_range[side_label]  * height
 
         scale[2].setOpacity(1.0)
         scale[2].pos = [sign_ * offset, -height/2]
@@ -190,20 +208,16 @@ while True:
         scale[3].setOpacity(1.0)
         scale[3].pos = [sign_ * offset, -height/2]
         scale[3].size = [2.0, bar_height]
-            
+
     else:
         scale[2].setOpacity(0.0)
         scale[3].setOpacity(0.0)
 
     
-
-
-    thr_levels = f"hold_mpl: {round(scale_boundaries[side_label][0], 3)}\nmax_mpl: {round(scale_boundaries[side_label][1], 3)}"
+    thr_levels = f"bottom range: {round(scale_boundaries[side_label][0], 3)}% MG\ntop boundary: {round(scale_boundaries[side_label][1], 3)}% MG"
     thr.text = thr_levels
     side.text = side_text
-    info.text = f"mV_0:{round(raw_data[0], 4)} mV_1:{round(raw_data[1], 4)}\n" \
-    f"%max_0:{round(prc_max[0], 4)} %max_1:{round(prc_max[1], 4)}\n" \
-    f"scale: {scale_multiplier[side_label]}"
+    info.text = f"mV_0:{round(raw_data[0], 4)} mV_1:{round(raw_data[1], 4)}\nScale L:{round(scale_range[0], 4)} Scale R:{round(scale_range[1], 4)}"
     stim.draw([adj, thr, side, info])
     stim.draw(scale)
 
@@ -211,23 +225,34 @@ while True:
         if counter < int(resp_dur * framerate):
             sign_t = np.array([-1, 1])[side_label]
             target_bar.pos = [sign_t * offset, height * target_pos - height/2]
-            stim.draw([target_bar])
+            stim.draw([target_bar, *label_stim])
         elif counter == int(resp_dur * framerate):
             target_pos = np.random.choice(target_positions)
-        
+            pos_order = np.random.choice([0, 1]).astype(bool)
+
+            if pos_order:
+                label_temp_pos = label_pos
+
+            else:
+                label_temp_pos = label_pos[::-1]
+
+            [i.setPos(label_temp_pos[ix]) for ix, i in enumerate(label_stim)]
+
+
         elif counter > 2 * int(resp_dur * framerate):
             counter = 0
+
 
     win.flip()
 
     if event.getKeys(keyList=["w"], timeStamped=False):
-        scale_boundaries[side_label][1] += 0.01
+        scale_boundaries[side_label][1] += 0.025
     elif event.getKeys(keyList=["s"], timeStamped=False):
-        scale_boundaries[side_label][1] -= 0.01
+        scale_boundaries[side_label][1] -= 0.025
     elif event.getKeys(keyList=["a"], timeStamped=False):
-        scale_boundaries[side_label][0] += 0.05
+        scale_boundaries[side_label][0] += 0.025
     elif event.getKeys(keyList=["d"], timeStamped=False):
-        scale_boundaries[side_label][0] -= 0.05
+        scale_boundaries[side_label][0] -= 0.025
     elif event.getKeys(keyList=["l"], timeStamped=False):
         side_label = 0
         side_text = "L"
@@ -246,3 +271,5 @@ update_json_file(
 )
 
 abort()
+
+

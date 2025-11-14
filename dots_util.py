@@ -168,3 +168,12 @@ def shuffle_array(array, n_row=3):
     while True:
         np.random.shuffle(array)
 
+
+def zip_multiple_lists(list_of_lists):
+    return [elem for pair in zip(*list_of_lists) for elem in pair]
+
+
+def generate_interleaved_trial(n_dots, radius, dot_life, total_frames, n_sets, settings):
+    frames = int(round(total_frames / n_sets))
+    all_dots = [generate_trial(n_dots, radius, dot_life, frames, settings) for i in range(n_sets)]
+    return np.array(zip_multiple_lists([[i[j] for j in range(i.shape[0])] for i in all_dots]))

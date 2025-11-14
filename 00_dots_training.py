@@ -3,6 +3,7 @@ import dots_util
 import numpy as np
 from pathlib import Path
 from itertools import cycle
+from psychopy import gui
 from psychopy import core
 from psychopy import event
 from psychopy import visual
@@ -14,24 +15,47 @@ def abort():
     win.close()
     core.quit()
 
+current_path = Path.cwd()
 
-monitors_ = {
-    "office": [2560, 1440, 59.67, 33.56, 56],
-    "lab": [1920, 1080, 59.67, 33.56, 56],
-    "meg": [1920, 1080, 52.70, 29.64, 56]
+subj_settings = {
+    "monitor": "lab",
+    "settings": "experiment_settings.json",
+    "monitor_settings": "monitor_settings.json"
 }
 
-mon_choice = "lab"
+prompt = gui.DlgFromDict(
+    dictionary=subj_settings, 
+    title="Dots Training"
+)
 
-mon = monitors.Monitor(mon_choice)
-w_px, h_px, w_cm, h_cm, d_cm = monitors_[mon_choice]
+# monitor setup
+monitor_settings = load_json(subj_settings["monitor_settings"])
+monitor_settings = monitor_settings[subj_settings["monitor"]]
+w_px, h_px, w_cm, h_cm, d_cm = monitor_settings
+mon = monitors.Monitor(subj_settings["monitor"])
 mon.setWidth(w_cm)
 mon.setDistance(d_cm)
 mon.setSizePix((w_px, h_px))
-mon.save()
 
-background_color = "#000000"
+# load exp settings
+exp_settings = load_json(subj_settings["settings"])
+dot_speed = exp_settings["dot_speed"]
+dot_life = exp_settings["dot_life"]
+n_sets = exp_settings["n_sets"]
+n_dots = exp_settings["n_dots"]
+radius = exp_settings["aperture_radius"]
+background_color = exp_settings["background_color"]
+fix_size = exp_settings["fixation_size"]
+dot_size = exp_settings["dot_size"]
 
+# dot direction to name mapping
+mapping = {
+    "left": 180.0,
+    "right": 0.0
+}
+
+
+# window setup
 win = visual.Window(
     [w_px, h_px],
     monitor=mon,
@@ -44,6 +68,7 @@ win = visual.Window(
 
 win.mouseVisible = False
 
+# framerate
 framerate = win.getActualFrameRate(
     nIdentical=10,
     nMaxFrames=200,
@@ -51,36 +76,26 @@ framerate = win.getActualFrameRate(
     threshold=1
 )
 
-mapping = {
-    "left": 180.0,
-    "right": 0.0
-}
+framerate_int = int(round(framerate))
+print(framerate, framerate_int)
 
-current_path = Path.cwd()
-
-trial_settings = load_json(
-    Path(current_path, "main_exp_settings.json")
-)
-randomisation_bool = trial_settings["randomisation_bool"]
-n_trials = trial_settings["n_trials"]
-n_points = trial_settings["n_points"]
-radius = trial_settings["radius"]
-dot_life_s = trial_settings["dot_life_s"]
-dot_speed = trial_settings["dot_speed"]
-
-dot_life = int(dot_life_s * framerate)
-dot_frame_displacement = dot_speed / framerate
+# calculate exp settings
+dot_frame_displacement = dot_speed / framerate_int
 
 trial_duration = 2
 n_frames = int(framerate * trial_duration)
 
+level = 4
+dir_mot = "left"
+
+##### STIMULI #####
 # dots
 dots_stim = visual.ElementArrayStim(
     win,
     units="deg",
     fieldSize=(25.0, 25.0),
-    nElements=n_points,
-    sizes=0.25,
+    nElements=n_dots,
+    sizes=dot_size,
     colors=(1.0, 1.0, 1.0),
     colorSpace="rgb",
     elementMask="circle",
@@ -88,40 +103,35 @@ dots_stim = visual.ElementArrayStim(
 )
 
 # fixation point
-fix_size = 0.3
+
 fix_parts = stim.fixation_point(win, fix_size)
 
+coherence_levels = np.linspace(0, 0.5, num=5)
 
-coherence_levels = np.linspace(0, 0.5, num=10)
-
-text_str = ["caca"]
+text_str = ["direction of the dots"]
 text_pos = [(-22, 14)]
 text_stim = stim.labels(
     win, text_str, text_pos
 )
 text_stim[0].height = 0.4
-text_stim[0].color = "#343434"
+text_stim[0].color = "#505050"
 
 # precompute directions
 precomputed_positions = {}
-step = 0
 for ix, coherence in enumerate(coherence_levels):
     for direction in ["left", "right"]:
         settings = {
             "signal": [coherence, mapping[direction], dot_frame_displacement],
             "noise": [1 - coherence, 0.0, dot_frame_displacement]
         }
-        positions = dots_util.generate_trial(
-            n_points, radius, dot_life, n_frames, 
-            settings
+
+        positions = dots_util.generate_interleaved_trial(
+            n_dots, radius, dot_life, n_frames, n_sets, settings
         )
 
         precomputed_positions[(ix, direction)] = positions
 
-
-
-level = 0
-dir_mot = "left"
+##### EXPERIMENT #####
 
 win.flip()
 core.wait(0.5)

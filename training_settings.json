@@ -1,7 +1,7 @@
 {
     "randomisation_bool": false,
     "resp_dur": 3.0,
-    "n_trials": 100,
+    "n_trials": 60,
     "n_points": 250,
     "dot_speed": 5.625,
     "radius": 12.5,
