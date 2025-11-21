@@ -3,6 +3,8 @@ import numpy as np
 import pandas as pd
 import matplotlib.pylab as plt
 from pathlib import Path
+from scipy.stats import mode
+from scipy.stats import norm
 
 
 class replacement_u3:
@@ -268,3 +270,111 @@ def scale_range_func(value, lower_boundary, upper_boundary):
     elif scale < 0:
         scale = 0
     return scale
+
+
+def find_nearest(array, value):
+    array = np.asarray(array)
+    idx = (np.abs(array - value)).argmin()
+    return array[idx]
+
+
+def generate_trials(loc, scale, steps, num):
+    gen = np.random.normal(loc, scale, num)
+    return [round(find_nearest(steps, i,), 2) for i in gen]
+
+
+def get_prameters_from_data(file):
+    data = pd.read_csv(file)
+    data = data.loc[data.feedback == False]
+    med_sd = {}
+    for ix, i in enumerate(["high", "low"]):
+        subset = data.loc[
+            (data.counterfactual_label == i) &
+            (data.response_correct == True)
+        ]
+        level = mode(subset.coherence_level)[0]
+        (mean, sd) = norm.fit(subset.coherence_level)
+        med_sd[i] = [level, sd]
+    return med_sd
+
+
+def print_psychometric_curves(file, output_path):
+    data = pd.read_csv(file)
+    data = data.loc[data.feedback == False]
+
+    f, ax = plt.subplots(1, 2, figsize=(10, 5))
+
+    subset_count = data.groupby(["coherence_level", "counterfactual_label"]).response_correct.count()
+    subset_mean = data.groupby(["coherence_level", "counterfactual_label"]).response_correct.mean()
+    subsec_conf = data.groupby(["coherence_level", "counterfactual_label"]).scale_response.mean()
+
+    subset = pd.concat([subset_count, subset_mean, subsec_conf], axis=1).reset_index()
+    subset.columns = ["coherence_level", "counterfactual_label", "amount", "prop", "confidence"]
+    
+    secax = ax[0].twinx()
+    secax.set_ylabel("Mean confidence scale response")
+    color_cond = ["red", "blue"]
+    for ix, i in enumerate(["high", "low"]):
+        ss = subset.loc[
+            (subset.counterfactual_label == i)
+        ]
+        
+        ax[0].scatter(
+            ss.coherence_level.to_numpy(),
+            ss.prop,
+            c=color_cond[ix],
+            s=ss.amount * 5
+        )
+
+        ax[0].plot(
+            ss.coherence_level.to_numpy(),
+            ss.prop,
+            c=color_cond[ix],
+            label=f"accuracy: {i} CF"
+        )
+        
+        ax[0].plot(
+            ss.coherence_level.to_numpy(),
+            ss.confidence,
+            c=color_cond[ix],
+            lw=5,
+            alpha=0.2,
+            label=f"mean confidence: {i} CF"
+        )
+
+    binz = data.coherence_level.unique()
+    binz.sort()
+    binz = binz - 0.014 # centering the bin value
+
+    color_cond = ["red", "blue"]
+
+    for ix, i in enumerate(["high", "low"]):
+        subset = data.loc[
+            (data.counterfactual_label == i) &
+            (data.response_correct == True)
+        ]
+        level = mode(subset.coherence_level)[0]
+                
+        n, bins, patches = ax[1].hist(subset.coherence_level, bins=binz, color=color_cond[ix], ec="black", alpha=0.2, linewidth=0, histtype="stepfilled", label=f"{i}")
+        ax[1].axvline(level, color=color_cond[ix], linestyle="dotted")
+
+        (mu, sigma) = norm.fit(subset.coherence_level)
+        norm.pdf(bins, level, sigma)
+        fake_x = np.linspace(0,bins[-1], num=100)
+        gauss = norm.pdf(fake_x, level, sigma)
+        ax[1].plot(fake_x, gauss, color_cond[ix])
+
+        bar = data.loc[data.counterfactual_label == i].response_correct.mean()
+        ax[0].axhline(bar, linestyle="dashed", c=color_cond[ix])
+        ax[0].axvline(level, linestyle="dotted", c=color_cond[ix])
+    
+    subject = data.subject.unique()[0]
+    trials = data.trial_number.unique()[[0,-1]]
+    ax[0].set_title(f"SUB-ID: {subject} | trial: {trials[0]}-{trials[1]}")
+    plt.tight_layout()
+
+    ax[0].legend(fontsize="x-small")
+    ax[1].legend(fontsize="x-small")
+    ax[1].set_title(f"Coherence levels with correct responses")
+
+    plt.savefig(output_path)

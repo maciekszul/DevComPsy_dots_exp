@@ -15,7 +15,7 @@ from psychopy import core
 from psychopy import event
 from psychopy import visual
 from psychopy import monitors
-from exp_util import generate_random_array, save_dict_as_json, update_json_file, load_json, get_max, get_last_file, scale_range_func
+from exp_util import generate_random_array, save_dict_as_json, update_json_file, load_json, get_max, get_last_file, scale_range_func, print_psychometric_curves
 
 
 timestamp = str(datetime.timestamp(datetime.now()))
@@ -292,7 +292,7 @@ event.waitKeys(keyList=["space"])
 
 core.wait(4)
 
-feedback_show = True
+feedback_show = True 
 
 for trial_ix, condition in enumerate(trial_order):
     stim.draw(fix_parts)
@@ -471,9 +471,11 @@ for trial_ix, condition in enumerate(trial_order):
             
         else:
             stim.feedback_update(correct, feedback)
-            if trial_ix <= feedback_n:
-                feedback_show = False
+            if trial_ix < feedback_n:
+                feedback_show = True
                 stim.draw([feedback])
+            else:
+                feedback_show = False
             win.flip()
 
             post_response_wait = core.StaticPeriod()
@@ -556,9 +558,6 @@ for trial_ix, condition in enumerate(trial_order):
         if event.getKeys(keyList=["="], timeStamped=False):
             break
         elif event.getKeys(keyList=["escape"], timeStamped=False):
-            for stcs in experimental_staircase.settings["names_staircases"]:
-                prefix = Path(subject_path, f"{exp_name}_{subject}_block-{str(block).zfill(3)}_{timestamp}-")
-                experimental_staircase.print_staircase_history(stcs, prefix=str(prefix))
             abort()
 
     if (trial_ix % break_dist == 0) and (trial_ix > 0):
@@ -587,6 +586,8 @@ for trial_ix, condition in enumerate(trial_order):
 for stcs in experimental_staircase.settings["names_staircases"]:
     prefix = Path(subject_path, f"{exp_name}_{subject}_block-{str(block).zfill(3)}_{timestamp}-")
     experimental_staircase.print_staircase_history(stcs, prefix=str(prefix))
+
+beh_output_file
 
 abort()
 
