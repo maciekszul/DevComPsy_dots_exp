@@ -4,7 +4,7 @@ import dots_util
 import numpy as np
 from os import sep
 from pathlib import Path
-from exp_util import load_json, save_dict_as_json, make_directory
+from exp_util import load_json, save_dict_as_json, make_directory, fake_labjack, SerialPortTriggers
 from datetime import datetime
 from itertools import cycle
 from psychopy import gui
@@ -14,12 +14,6 @@ from psychopy import visual
 from psychopy import monitors
 
 
-### LABJACK SETUP ###
-d = u3.U3()
-d.configU3()
-d.getCalibrationData()
-d.configIO(FIOAnalog=3)
-### LABJACK SETUP ###
 
 def abort():
     win.close()
@@ -36,13 +30,42 @@ subj_settings = {
     "age": 0,
     "monitor": "office",
     "settings": "experiment_settings.json",
-    "monitor_settings": "monitor_settings.json"
+    "monitor_settings": "monitor_settings.json",
+    "fake_mode": False
 }
 
 prompt = gui.DlgFromDict(
     dictionary=subj_settings, 
     title="Dots Training"
 )
+
+# load exp settings
+exp_settings = load_json(subj_settings["settings"])
+
+fake = subj_settings["fake_mode"]
+port = exp_settings["com_port"]
+
+if fake:
+    ### FAKE LABJACK ###
+    d = fake_labjack(output=0.2)
+
+    spt = SerialPortTriggers(
+        duration=0.005, port=port,
+        fake=fake, trigger_range=[0,127]
+    )
+else:
+    ### LABJACK SETUP ###
+    d = u3.U3()
+    d.configU3()
+    d.getCalibrationData()
+    d.configIO(FIOAnalog=3)
+    ### LABJACK SETUP ###
+
+    spt = SerialPortTriggers(
+        duration=0.005, port=port,
+        trigger_range=[0,127]
+    )
+
 
 # monitor setup
 monitor_settings = load_json(subj_settings["monitor_settings"])
@@ -53,8 +76,7 @@ mon.setWidth(w_cm)
 mon.setDistance(d_cm)
 mon.setSizePix((w_px, h_px))
 
-# load exp settings
-exp_settings = load_json(subj_settings["settings"])
+
 background_color = exp_settings["background_color"]
 
 # window setup
@@ -199,9 +221,9 @@ space_text.text = wait_text
 stim.draw([text, space_text])
 win.flip()
 
+spt.trigger(10)
 wait = core.StaticPeriod()
 wait.start(5)
-
 for i in range(4000):
     calibration["calib_baseline_data_0_1"].append(d.getAIN(0))
     calibration["calib_baseline_data_2_9"].append(d.getAIN(2))
@@ -210,6 +232,7 @@ baseline_0 = np.mean(calibration["calib_baseline_data_0_1"])
 baseline_1 = np.mean(calibration["calib_baseline_data_2_9"])
 
 wait.complete()
+spt.trigger(11)
 
 text.text = max_effort_text
 space_text.text = continue_text
@@ -219,6 +242,8 @@ win.flip()
 
 event.waitKeys(keyList=["space"])
 
+spt.trigger(30)
+
 while True:
     hand.text = "LEFT"
     
@@ -227,10 +252,10 @@ while True:
 
     data_in_0 = raw_data_in_0 - baseline_0
 
-    data_0.append(data_in_0 * 10)
+    data_0.append(data_in_0 * 5)
     data_0 = data_0[1:]
 
-    circle.pos = [0, (data_in_0 * 10) - 4.5]
+    circle.pos = [0, (data_in_0 * 5) - 4.5]
 
     overlap = [circle.overlaps(i) for i in boxes]
 
@@ -240,6 +265,7 @@ while True:
         which_box = overlap.index(True)
     elif not overlap_bool:
         which_box = 999
+        
 
     calibration["calib_max_data_0_1_bool"].append(which_box)
 
@@ -259,6 +285,9 @@ boxes = stim.make_boxes(
     win, width, positions, "#daa520"
 )
 
+
+spt.trigger(40)
+
 while True:
     hand.text = "RIGHT"
     
@@ -267,10 +296,10 @@ while True:
 
     data_in_1 = raw_data_in_1 - baseline_1
 
-    data_1.append(data_in_1 * 7)
+    data_1.append(data_in_1 * 5)
     data_1 = data_1[1:]
 
-    circle.pos = [0, (data_in_1 * 7) - 4.5]
+    circle.pos = [0, (data_in_1 * 5) - 4.5]
 
     overlap = [circle.overlaps(i) for i in boxes]
 
@@ -278,6 +307,7 @@ while True:
 
     if overlap_bool:
         which_box = overlap.index(True)
+        
     elif not overlap_bool:
         which_box = 999
     

@@ -1,4 +1,6 @@
+import time
 import json
+import serial
 import numpy as np
 import pandas as pd
 import matplotlib.pylab as plt
@@ -7,11 +9,13 @@ from scipy.stats import mode
 from scipy.stats import norm
 
 
-class replacement_u3:
-        def __init__(self):
-            pass
-        def getAIN(self, number):
-            return np.random.random()
+class fake_labjack():
+    def __init__(self, output=0.02):
+        self.output = output
+        pass
+
+    def getAIN(self, value):
+        return self.output
 
 
 def generate_random_array(block_length, block_count):
@@ -282,20 +286,47 @@ def generate_trials(loc, scale, steps, num):
     gen = np.random.normal(loc, scale, num)
     return [round(find_nearest(steps, i,), 2) for i in gen]
 
+def generate_trials_est(coherence_list, steps, num):
+    pass
 
-def get_prameters_from_data(file):
-    data = pd.read_csv(file)
-    data = data.loc[data.feedback == False]
-    med_sd = {}
-    for ix, i in enumerate(["high", "low"]):
-        subset = data.loc[
-            (data.counterfactual_label == i) &
-            (data.response_correct == True)
+
+def get_estimates(data):
+    steps = data.coherence_level.unique()
+    cond_labels = data.counterfactual_label.unique()
+    
+    output = {}
+
+    for ix, cond in enumerate(cond_labels):
+        cond_data = data.loc[
+            data.counterfactual_label == cond
         ]
-        level = mode(subset.coherence_level)[0]
-        (mean, sd) = norm.fit(subset.coherence_level)
-        med_sd[i] = [level, sd]
-    return med_sd
+        coherence, prob_correct = np.split(cond_data.groupby("coherence_level").response_correct.mean().reset_index().to_numpy(), 2, 1)
+        coherence = coherence.flatten()
+        prob_correct = prob_correct.flatten()
+
+        wh = PsychometricCurve(model='wh', guess_rate_lims=[0.000000, 0.000001]).fit(coherence, prob_correct)
+
+        coherence_median = np.median(cond_data.loc[cond_data.response_correct==True].coherence_level.to_numpy())
+
+        coherence_sigmoid_mean = steps[np.argmin(np.abs(steps - wh.coefs_["mean"]))]
+        
+        coherence_outer = np.percentile(cond_data.loc[cond_data.response_correct==True].coherence_level.to_numpy(), 90)
+
+        coherence_split_distance = coherence_median - (coherence_median - coherence_sigmoid_mean)/2
+
+        coherence_split = steps[np.argmin(np.abs(steps - coherence_split_distance))]
+
+        all_good = coherence_sigmoid_mean < coherence_split < coherence_median < coherence_outer
+
+        if not all_good:
+            coherence_split = steps[np.argmax(steps < coherence_sigmoid_mean)]
+        
+        print(cond, coherence_sigmoid_mean, coherence_split, coherence_median, coherence_outer, all_good)
+
+
+        output[cond] = [coherence_sigmoid_mean, coherence_split, coherence_median, coherence_outer]
+
+    return output
 
 
 def print_psychometric_curves(file, output_path):
@@ -378,3 +409,102 @@ def print_psychometric_curves(file, output_path):
     ax[1].set_title(f"Coherence levels with correct responses")
 
     plt.savefig(output_path)
+
+
+def print_estimates(data, output_file):
+    steps = data.coherence_level.unique()
+    cond_labels = data.counterfactual_label.unique()
+
+    f, ax = plt.subplots(1, 2, figsize=(10,5.5))
+    plt.tight_layout()
+
+    x = np.linspace(-0.2, 1.2, num=500)
+    
+    for ix, cond in enumerate(cond_labels):
+        cond_data = data.loc[
+            data.counterfactual_label == cond
+        ]
+        coherence, prob_correct = np.split(cond_data.groupby("coherence_level").response_correct.mean().reset_index().to_numpy(), 2, 1)
+        coherence = coherence.flatten()
+        prob_correct = prob_correct.flatten()
+
+        wh = PsychometricCurve(model='wh', guess_rate_lims=[cf_value, cf_value+0.000001]).fit(coherence, prob_correct)
+        curve = wh.predict(x)
+
+        coherence_median = np.median(cond_data.loc[cond_data.response_correct==True].coherence_level.to_numpy())
+
+        coherence_sigmoid_mean = steps[np.argmin(np.abs(steps - wh.coefs_["mean"]))]
+        
+        coherence_outer = np.percentile(cond_data.loc[cond_data.response_correct==True].coherence_level.to_numpy(), 90)
+
+        coherence_split_distance = coherence_median - (coherence_median - coherence_sigmoid_mean)/2
+
+        coherence_split = steps[np.argmin(np.abs(steps - coherence_split_distance))]
+
+        all_good = coherence_sigmoid_mean < coherence_split < coherence_median < coherence_outer
+
+        if not all_good:
+            coherence_split = steps[np.argmax(steps < coherence_sigmoid_mean)]
+
+        accuracy = np.mean(cond_data.response_correct)
+        
+        print(cond, coherence_sigmoid_mean, coherence_split, coherence_median, coherence_outer, all_good)
+
+        for i in steps:
+            ax[ix].axvline(i, lw=0.5, c="gray")
+
+        ax[ix].set_ylim(-0.1, 1.1)
+        ax[ix].set_ylabel("proportion of correct responses")
+        ax[ix].set_xlim(0,0.7)
+        ax[ix].set_xlabel("coherence [proportion of target dots]")
+        ax[ix].set_xticks(np.linspace(0.0, 0.6, num=7))
+        ax[ix].plot(x, curve, label=f"Curve fit", c=colours[ix])
+        ax[ix].scatter(coherence, prob_correct, c=colours[ix], edgecolors="black", alpha=0.5, label=f"Data")
+
+        ax[ix].axhline(accuracy, lw=1, c="purple", label="overall accuracy")
+        ax[ix].axhline(0.5, lw=1, c="orange", label="50% accuracy")
+
+        ax[ix].axvline(coherence_median, lw=2, c="green", label="median correct coherence level")
+        ax[ix].axvline(coherence_split, lw=2, c="orange", label="coherence at split difference")
+        ax[ix].axvline(coherence_outer, lw=2, c="magenta", label="outer bound 90%")
+        ax[ix].axvline(coherence_sigmoid_mean, lw=2, c="yellow", label="sigmoid mean")
+
+        ax[ix].legend(loc=4, fontsize="xx-small")
+
+        ax[ix].set_title(all_good)
+
+    plt.savefig(output_path)
+
+
+class SerialPortTriggers():
+    def __init__(self, duration=0.001, port="COM4", fake=False, trigger_range=[0,127]):
+        self.duration = duration
+        self.port = port
+        self.fake = fake
+        self.range = trigger_range
+        if self.fake:
+            self.serial_port_connection = None
+        else:
+            self.serial_port_connection = serial.Serial(self.port, 19200, timeout=1)
+
+    def write(self, value):
+        check = [
+            value >= self.range[0],
+            value <= self.range[1],
+            isinstance(value, int)
+        ]
+        if all(check):
+            if self.fake:
+                print(value)
+            else:
+                value_to_write = chr(value).encode()
+                self.serial_port_connection.write(value_to_write)
+        else:
+            raise Warning(f"Trigger Value {value} is outside of the permitted range.")
+
+    def trigger(self, trigger_value):
+        self.write(0)
+        self.write(trigger_value)
+        time.sleep(self.duration)
+        self.write(0)
+        return True

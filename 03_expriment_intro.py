@@ -15,21 +15,11 @@ from psychopy import core
 from psychopy import event
 from psychopy import visual
 from psychopy import monitors
-from exp_util import generate_random_array, save_dict_as_json, update_json_file, load_json, get_max, get_last_file, scale_range_func
+from exp_util import generate_random_array, save_dict_as_json, update_json_file, load_json, get_max, get_last_file, scale_range_func, fake_labjack, SerialPortTriggers
 
 
 timestamp = str(datetime.timestamp(datetime.now()))
 
-### LABJACK SETUP ###
-d = u3.U3()
-d.configU3()
-d.getCalibrationData()
-d.configIO(FIOAnalog=3)
-### LABJACK SETUP ###
-
-def abort():
-    win.close()
-    core.quit()
 
 # subject prompt
 sub_prompt = {
@@ -61,13 +51,46 @@ subj_settings = {
     "block": "intro",
     "monitor": calibration["monitor"],
     "settings": "experiment_settings.json",
-    "monitor_settings": "monitor_settings.json"
+    "monitor_settings": "monitor_settings.json",
+    "fake_mode": False
 }
 
 prompt = gui.DlgFromDict(
     dictionary=subj_settings, 
     title="Experiment Training"
 )
+
+fake = subj_settings["fake_mode"]
+
+# load exp settings
+exp_settings = load_json(subj_settings["settings"])
+port = exp_settings["com_port"]
+
+if fake:
+    ### FAKE LABJACK ###
+    d = fake_labjack(output=0.2)
+
+    spt = SerialPortTriggers(
+        duration=0.005, port=port,
+        fake=fake, trigger_range=[0,127]
+    )
+else:
+    ### LABJACK SETUP ###
+    d = u3.U3()
+    d.configU3()
+    d.getCalibrationData()
+    d.configIO(FIOAnalog=3)
+    ### LABJACK SETUP ###
+
+    spt = SerialPortTriggers(
+        duration=0.005, port=port,
+        fake=fake, trigger_range=[0,127]
+    )
+
+def abort():
+    win.close()
+    core.quit()
+
 
 # monitor setup
 monitor_settings = load_json(subj_settings["monitor_settings"])
@@ -78,8 +101,7 @@ mon.setWidth(w_cm)
 mon.setDistance(d_cm)
 mon.setSizePix((w_px, h_px))
 
-# load exp settings
-exp_settings = load_json(subj_settings["settings"])
+# exp settings
 dot_speed = exp_settings["dot_speed"]
 dot_life = exp_settings["dot_life"]
 n_sets = exp_settings["n_sets"]
@@ -164,13 +186,17 @@ baseline = {
 max_grip_data = {
     0: np.array(calibration["calib_max_data_0_1"]),
     1: np.array(calibration["calib_max_data_2_9"]),
-    "0_bool": np.array(calibration["calib_max_data_0_1_bool"]),
-    "1_bool": np.array(calibration["calib_max_data_2_9_bool"])
 }
 
+
+# max_grip_100 = {
+#     i: get_max(max_grip_data[i] - baseline[i], max_grip_data[f"{i}_bool"]) for i in range(2)
+# }
+
 max_grip_100 = {
-    i: get_max(max_grip_data[i] - baseline[i], max_grip_data[f"{i}_bool"]) for i in range(2)
+    i: get_max(max_grip_data[i] - baseline[i], max_grip_data[i]) for i in range(2)
 }
+
 
 scale_boundaries = calibration["scale_boundaries"]
 
@@ -241,7 +267,7 @@ exp_data_fields = [
     "subject", "gender (m/f/o)", "age", "block" , "trial_number", "dots_direction", "dots_direction_label",
     "scale_orientation", "response_key", "response_correct", "counterfactual_strength", 
     "counterfactual_label", "step", "coherence_level", "scale_response", "rt" , "exp_timing_trial_prep_start", 
-    "exp_timing_stim_start", "exp_timing_stim_stop", "exp_timing_scale_start", "exp_timing_scale_stop"
+    "exp_timing_stim_start", "exp_timing_stim_stop", "exp_timing_scale_start", "exp_timing_scale_stop", "trial_trigger"
 ]
 
 beh_output_file = Path(subject_path, f"{exp_name}_{subject}_block-{str(block).zfill(3)}_{timestamp}.csv")
@@ -279,7 +305,9 @@ for i in experimental_staircase.settings["names_staircases"]:
 info_text = stim.text(win, "PRESS SPACE TO CONTINUE")
 info_text.draw()
 win.flip()
+
 event.waitKeys(keyList=["space"])
+
 
 core.wait(0.5)
 
@@ -310,6 +338,8 @@ for trial_ix, condition in enumerate(trial_order):
     
     trial_prep_wait.complete()
 
+    # dot_start_trigger
+    spt.trigger(int(condition+10))
     # dots
     stim_start = core.getTime()
     for frame_ix, frame in enumerate(positions):
@@ -356,6 +386,8 @@ for trial_ix, condition in enumerate(trial_order):
 
     # response onset
     trial_start = core.getTime()
+    # scale_trigger
+    spt.trigger(int(condition+30))
 
     while True:
         raw_data = {
@@ -434,12 +466,16 @@ for trial_ix, condition in enumerate(trial_order):
                 scale_value = np.mean(scale_response[-5])
         except:
             scale_value = None
+    
+    # iti_trigger
+    spt.trigger(int(condition+50))
 
     while True:
         raw_data = {
             0: d.getAIN(0),
             1: d.getAIN(2)
         }
+
         prc_max = {
             0: (raw_data[0] - baseline[0]) / max_grip_100[0],
             1: (raw_data[1] - baseline[1]) / max_grip_100[1]
@@ -493,7 +529,8 @@ for trial_ix, condition in enumerate(trial_order):
                 "exp_timing_stim_start": stim_start, 
                 "exp_timing_stim_stop": stim_stop, 
                 "exp_timing_scale_start": time[0], 
-                "exp_timing_scale_stop": scale_stop
+                "exp_timing_scale_stop": scale_stop,
+                "trial_trigger": int(condition+10)
             }
 
             with open(beh_output_file, "a", newline="") as f:

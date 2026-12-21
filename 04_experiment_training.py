@@ -15,17 +15,12 @@ from psychopy import core
 from psychopy import event
 from psychopy import visual
 from psychopy import monitors
-from exp_util import generate_random_array, save_dict_as_json, update_json_file, load_json, get_max, get_last_file, scale_range_func, print_psychometric_curves
+from exp_util import generate_random_array, save_dict_as_json, update_json_file, load_json, get_max, get_last_file, scale_range_func, print_psychometric_curves, print_estimates, get_estimates, SerialPortTriggers
+
 
 
 timestamp = str(datetime.timestamp(datetime.now()))
 
-### LABJACK SETUP ###
-d = u3.U3()
-d.configU3()
-d.getCalibrationData()
-d.configIO(FIOAnalog=3)
-### LABJACK SETUP ###
 
 def abort():
     win.close()
@@ -61,13 +56,41 @@ subj_settings = {
     "block": "training",
     "monitor": calibration["monitor"],
     "settings": "experiment_settings.json",
-    "monitor_settings": "monitor_settings.json"
+    "monitor_settings": "monitor_settings.json",
+    "fake_mode": False
 }
 
 prompt = gui.DlgFromDict(
     dictionary=subj_settings, 
     title="Experiment Training"
 )
+
+fake = subj_settings["fake_mode"]
+
+# load exp settings
+exp_settings = load_json(subj_settings["settings"])
+port = exp_settings["com_port"]
+
+if fake:
+    ### FAKE LABJACK ###
+    d = fake_labjack(output=0.2)
+
+    spt = SerialPortTriggers(
+        duration=0.005, port=port,
+        fake=fake, trigger_range=[0,127]
+    )
+else:
+    ### LABJACK SETUP ###
+    d = u3.U3()
+    d.configU3()
+    d.getCalibrationData()
+    d.configIO(FIOAnalog=3)
+    ### LABJACK SETUP ###
+
+    spt = SerialPortTriggers(
+        duration=0.005, port=port,
+        fake=fake, trigger_range=[0,127]
+    )
 
 # monitor setup
 monitor_settings = load_json(subj_settings["monitor_settings"])
@@ -78,8 +101,7 @@ mon.setWidth(w_cm)
 mon.setDistance(d_cm)
 mon.setSizePix((w_px, h_px))
 
-# load exp settings
-exp_settings = load_json(subj_settings["settings"])
+# exp settings
 dot_speed = exp_settings["dot_speed"]
 dot_life = exp_settings["dot_life"]
 n_sets = exp_settings["n_sets"]
@@ -227,6 +249,7 @@ break_text.setColor("#5d5d5d")
 conds = {i: v for i, v in enumerate(list(product(["left", "right"],["low", "high"])))} # direction , counterfactuals
 trial_order = generate_random_array(4, n_trials // 4)
 
+
 # label to value mapping
 counterfactuals = {
     "low": 0.05,
@@ -250,8 +273,9 @@ exp_data_fields = [
     "subject", "gender (m/f/o)", "age", "block" , "trial_number", "dots_direction", "dots_direction_label",
     "scale_orientation", "response_key", "response_correct", "counterfactual_strength", 
     "counterfactual_label", "step", "coherence_level", "scale_response", "rt" , "exp_timing_trial_prep_start", 
-    "exp_timing_stim_start", "exp_timing_stim_stop", "exp_timing_scale_start", "exp_timing_scale_stop", "feedback"
+    "exp_timing_stim_start", "exp_timing_stim_stop", "exp_timing_scale_start", "exp_timing_scale_stop", "feedback", "trial_trigger"
 ]
+
 
 beh_output_file = Path(subject_path, f"{exp_name}_{subject}_block-{str(block).zfill(3)}_{timestamp}.csv")
 
@@ -320,7 +344,8 @@ for trial_ix, condition in enumerate(trial_order):
     )
 
     trial_prep_wait.complete()
-
+    # dot_start_trigger
+    spt.trigger(int(condition+10))
     # dots
     stim_start = core.getTime()
     for frame_ix, frame in enumerate(positions):
@@ -367,7 +392,8 @@ for trial_ix, condition in enumerate(trial_order):
 
     # response onset
     trial_start = core.getTime()
-
+    # scale_trigger
+    spt.trigger(int(condition+30))
     while True:
         raw_data = {
         0: d.getAIN(0),
@@ -446,6 +472,9 @@ for trial_ix, condition in enumerate(trial_order):
         except:
             scale_value = None
 
+    # iti_trigger
+    spt.trigger(int(condition+50))
+    
     while True:
         raw_data = {
             0: d.getAIN(0),
@@ -512,7 +541,8 @@ for trial_ix, condition in enumerate(trial_order):
                 "exp_timing_stim_stop": stim_stop, 
                 "exp_timing_scale_start": time[0], 
                 "exp_timing_scale_stop": scale_stop,
-                "feedback": feedback_show
+                "feedback": feedback_show,
+                "trial_trigger": int(condition+10)
             }
 
             with open(beh_output_file, "a", newline="") as f:
@@ -587,7 +617,19 @@ for stcs in experimental_staircase.settings["names_staircases"]:
     prefix = Path(subject_path, f"{exp_name}_{subject}_block-{str(block).zfill(3)}_{timestamp}-")
     experimental_staircase.print_staircase_history(stcs, prefix=str(prefix))
 
-beh_output_file
+ps_curve_output = beh_output_file.parent.joinpath(f"{beh_output_file.stem}_response_curve.png")
+print_psychometric_curves(beh_output_file, ps_curve_output)
+
+data = pd.read_csv(file)
+data = data.loc[data.feedback == False]
+estimates_output = beh_output_file.parent.joinpath(f"{beh_output_file.stem}_estimates.png")
+print_the_estimates(data, estimates_output)
+estimates = get_estimates(data)
+
+update_json_file(
+    calibration_file,
+    {"estimates": estimates}
+)
 
 abort()
 
